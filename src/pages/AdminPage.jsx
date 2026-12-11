@@ -166,8 +166,27 @@ export default function AdminPage() {
       await signInWithPopup(auth, provider);
     } catch (error) {
       console.error('[37.8x admin] Google sign-in failed:', error);
-      if (error?.code !== 'auth/popup-closed-by-user') {
-        setAuthError('Google sign-in failed. Verify Google Auth is enabled and this domain is authorized.');
+      if (error?.code === 'auth/popup-closed-by-user' || error?.code === 'auth/cancelled-popup-request') {
+        return;
+      }
+
+      if (
+        error?.code === 'auth/operation-not-allowed' ||
+        error?.code === 'auth/configuration-not-found'
+      ) {
+        setAuthError(
+          'Google sign-in is not enabled yet. In Firebase Console → Authentication → Sign-in method, enable Google and save.'
+        );
+      } else if (error?.code === 'auth/unauthorized-domain') {
+        setAuthError(
+          `Domain "${window.location.hostname}" is not authorized. Add it in Firebase Console → Authentication → Settings → Authorized domains.`
+        );
+      } else if (error?.code === 'auth/popup-blocked') {
+        setAuthError('Sign-in popup was blocked by your browser. Please allow popups and try again.');
+      } else {
+        setAuthError(
+          `Google sign-in failed (${error?.code || 'unknown error'}). Check the browser console for details.`
+        );
       }
     } finally {
       setAuthBusy(false);
