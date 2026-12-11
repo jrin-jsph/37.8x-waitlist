@@ -1,0 +1,50 @@
+rules_version = '2';
+
+// Security model for 37.8x:
+// - Public visitors may create a document in `waitlist` (keyed by their email)
+//   only when all fields match the strict schema, length limits, email format,
+//   `source == "website"`, and `createdAt == request.time`.
+// - Only authenticated admins (whose UID exists in `admins/{uid}`) may read,
+//   update, or delete documents in `waitlist`.
+// - Clients can never write to `admins`; admin records must be created manually
+//   in the Firebase Console. Signed-in users may read only their own `admins/{uid}`
+//   document to verify admin access on `/admin`.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAdmin() {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    function isValidEmail(email) {
+      return email is string
+        && email.size() >= 5
+        && email.size() < 254
+        && email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$');
+    }
+
+    function isValidWaitlistCreate(emailId) {
+      let data = request.resource.data;
+      return data.keys().hasOnly(['email', 'name', 'habit', 'createdAt', 'source'])
+        && data.keys().hasAll(['email', 'name', 'habit', 'createdAt', 'source'])
+        && isValidEmail(data.email)
+        && emailId == data.email
+        && data.name is string
+        && data.name.size() < 200
+        && data.habit is string
+        && data.habit.size() < 500
+        && data.createdAt == request.time
+        && data.source == 'website';
+    }
+
+    match /waitlist/{emailId} {
+      allow create: if isValidWaitlistCreate(emailId);
+      allow read, update, delete: if isAdmin();
+    }
+
+    match /admins/{adminId} {
+      allow read: if request.auth != null && request.auth.uid == adminId;
+      allow write: if false;
+    }
+  }
+}

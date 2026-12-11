@@ -1,14 +1,8 @@
-# 37.8x — Waitlist Landing Page
+# 37.8x — Waitlist Landing Page & Admin Dashboard
 
-A single-page React + Vite waitlist site for **37.8x**, a habit tracker inspired by the compounding math and systems thinking in *Atomic Habits*.
+A single-page React + Vite waitlist site for **37.8x**, backed by Firebase Authentication and Cloud Firestore, with a protected `/admin` dashboard to review and export sign-ups.
 
-## Getting Started
-
-### Prerequisites
-
-- Node.js 18+ and npm
-
-### Setup & Local Development
+## Local Setup
 
 1. Install dependencies:
 
@@ -16,13 +10,21 @@ A single-page React + Vite waitlist site for **37.8x**, a habit tracker inspired
    npm install
    ```
 
-2. Start the development server:
+2. Create a local environment file from the example template:
+
+   ```bash
+   cp .env.example .env
+   ```
+
+   Fill in all six `VITE_FIREBASE_*` values from your Firebase project's web app settings.
+
+3. Start the development server:
 
    ```bash
    npm run dev
    ```
 
-3. Open the local URL shown in your terminal (typically `http://localhost:5173`).
+4. Open the local URL shown in your terminal (typically `http://localhost:5173`). The admin dashboard is available at `http://localhost:5173/admin`.
 
 ### Production Build
 
@@ -31,53 +33,50 @@ npm run build
 npm run preview
 ```
 
-## Configuring `WAITLIST_ENDPOINT`
+## Firebase Setup
 
-The waitlist endpoint is defined in [`src/config.js`](src/config.js):
+1. **Create a Firebase project**
+   - Open the [Firebase Console](https://console.firebase.google.com/) and create a new project.
+   - Register a **Web app** inside Project Settings and copy its `firebaseConfig` values into `.env`.
 
-```js
-export const WAITLIST_ENDPOINT = 'https://example.com/api/waitlist';
-```
+2. **Enable Cloud Firestore in production mode**
+   - Go to **Build → Firestore Database → Create database**.
+   - Choose **Start in production mode** and select your preferred region.
 
-### Development behavior (no backend yet)
+3. **Enable Google sign-in**
+   - Go to **Build → Authentication → Get started**.
+   - Under **Sign-in method**, enable **Google**, set a support email, and save.
+   - If you deploy to a custom domain later, add that domain under **Authentication → Settings → Authorized domains**.
 
-While `WAITLIST_ENDPOINT` is set to the placeholder (`https://example.com/api/waitlist`) or an empty string (`''`), submitting the waitlist form:
+4. **Deploy Firestore security rules**
+   - Install the Firebase CLI (`npm install -g firebase-tools`) and sign in (`firebase login`).
+   - Select your project (`firebase use --add`) and deploy the rules from `firestore.rules`:
 
-1. Validates the email address.
-2. Stores the submission JSON (`email`, `name`, `habit`, `submittedAt`) in `localStorage` under the key `37.8x_waitlist_signups`.
-3. Logs the submission to the browser developer console.
-4. Displays the confirmation state (`"You're on the list. We'll be in touch."`).
+     ```bash
+     firebase deploy --only firestore:rules
+     ```
 
-### Connecting a real backend
+   The rules allow public visitors to create `waitlist` documents only if the payload matches the strict schema (`email`, `name`, `habit`, `createdAt == request.time`, `source == "website"`, no extra fields), restrict all reads/updates/deletes on `waitlist` to admins, and forbid all client writes to `admins`.
 
-Replace `WAITLIST_ENDPOINT` in [`src/config.js`](src/config.js) with your real POST endpoint URL:
+## Adding an Admin
 
-```js
-export const WAITLIST_ENDPOINT = 'https://api.yourdomain.com/waitlist';
-```
+Admin access is controlled by documents in the `admins` Firestore collection rather than passwords in client code:
 
-When set to a non-placeholder URL, the form sends a `POST` request with `Content-Type: application/json` and a JSON body:
-
-```json
-{
-  "email": "you@example.com",
-  "name": "Alex Rivera",
-  "habit": "Reading 10 pages before bed",
-  "submittedAt": "2026-12-11T16:20:00.000Z"
-}
-```
-
-Any `2xx` HTTP response triggers the success state; non-`2xx` responses or network failures display an accessible error message so the user can retry.
+1. Have the admin sign in once at `/admin` (or create/locate their account under **Build → Authentication → Users** in the Firebase Console).
+2. Copy their **User UID** from Firebase Authentication.
+3. Open **Build → Firestore Database**, create (or open) the `admins` collection, and add a new document whose **Document ID** is that exact **User UID** (any empty or metadata field such as `role: "admin"` is fine).
+4. Do this only in the Firebase Console — clients cannot write to `admins`.
 
 ## Customizing the Copy
 
-All page text—including the hero headline and description, form labels, validation errors, and footer text—lives in [`src/content.js`](src/content.js) inside `SITE_COPY`.
-
-Update any string in `src/content.js` and save; Vite hot-reloads the changes immediately.
+All landing page text—including the hero headline, focus-blur sentences, waitlist heading, and footer text—lives in [`src/content.js`](src/content.js) inside `SITE_COPY`.
 
 ## Project Structure
 
 ```text
+├── .env.example
+├── firebase.json
+├── firestore.rules
 ├── index.html
 ├── package.json
 ├── vite.config.js
@@ -85,10 +84,14 @@ Update any string in `src/content.js` and save; Vite hot-reloads the changes imm
 │   └── favicon.png
 └── src/
     ├── App.jsx
-    ├── config.js
-    ├── content.js
     ├── main.jsx
     ├── styles.css
+    ├── content.js
+    ├── lib/
+    │   └── firebase.js
+    ├── pages/
+    │   ├── AdminPage.jsx
+    │   └── HomePage.jsx
     ├── assets/
     │   └── 37-8x-logo.png
     └── components/

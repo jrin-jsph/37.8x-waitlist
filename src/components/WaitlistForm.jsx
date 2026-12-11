@@ -1,26 +1,10 @@
+import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { useId, useState } from 'react';
-import { LOCAL_STORAGE_KEY, WAITLIST_ENDPOINT } from '../config';
 import { SITE_COPY } from '../content';
+import { db, isFirebaseConfigured, missingFirebaseEnvVars } from '../lib/firebase';
 import ActionPill from './ActionPill';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
-
-function isPlaceholderEndpoint(url) {
-  const trimmed = (url || '').trim();
-  return trimmed === '' || trimmed.includes('example.com');
-}
-
-function saveToLocalStorage(entry) {
-  try {
-    const existingRaw = window.localStorage.getItem(LOCAL_STORAGE_KEY);
-    const existing = existingRaw ? JSON.parse(existingRaw) : [];
-    const next = Array.isArray(existing) ? [...existing, entry] : [entry];
-    window.localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(next));
-    return next;
-  } catch {
-    return [entry];
-  }
-}
 
 export default function WaitlistForm() {
   const emailId = useId();
@@ -36,6 +20,9 @@ export default function WaitlistForm() {
     const trimmed = value.trim();
     if (!trimmed) {
       return SITE_COPY.waitlist.validation.emailRequired;
+    }
+    if (trimmed.length >= 254) {
+      return SITE_COPY.waitlist.validation.emailTooLong;
     }
     if (!EMAIL_PATTERN.test(trimmed)) {
       return SITE_COPY.waitlist.validation.emailInvalid;
@@ -54,37 +41,37 @@ export default function WaitlistForm() {
       return;
     }
 
+    if (!isFirebaseConfigured || !db) {
+      console.error(
+        '[37.8x waitlist] Missing Firebase environment variables:',
+        missingFirebaseEnvVars.join(', ')
+      );
+      setSubmitError(SITE_COPY.waitlist.validation.notConfigured);
+      return;
+    }
+
     setEmailError('');
     setIsSubmitting(true);
 
-    const payload = {
-      email: email.trim(),
-      submittedAt: new Date().toISOString(),
-    };
+    const normalizedEmail = email.trim().toLowerCase();
 
     try {
-      if (isPlaceholderEndpoint(WAITLIST_ENDPOINT)) {
-        const stored = saveToLocalStorage(payload);
-        console.info('[37.8x waitlist] Dev submission saved to localStorage:', payload);
-        console.info('[37.8x waitlist] All local submissions:', stored);
-      } else {
-        const response = await fetch(WAITLIST_ENDPOINT, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify(payload),
-        });
-
-        if (!response.ok) {
-          throw new Error(`Request failed with status ${response.status}`);
-        }
-      }
+      await setDoc(
+        doc(db, 'waitlist', normalizedEmail),
+        {
+          email: normalizedEmail,
+          name: '',
+          habit: '',
+          createdAt: serverTimestamp(),
+          source: 'website',
+        },
+        { merge: true }
+      );
 
       setIsSuccess(true);
       setEmail('');
     } catch (error) {
-      console.error('[37.8x waitlist] Submission failed:', error);
+      console.error('[37.8x waitlist] Firestore write failed:', error);
       setSubmitError(SITE_COPY.waitlist.validation.submitError);
     } finally {
       setIsSubmitting(false);
@@ -150,6 +137,7 @@ export default function WaitlistForm() {
             name="email"
             type="email"
             autoComplete="email"
+            maxLength={253}
             required
             value={email}
             onChange={(e) => {

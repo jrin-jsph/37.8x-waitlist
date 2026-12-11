@@ -45,6 +45,9 @@ export const SITE_COPY = {
     validation: {
       emailRequired: 'Please enter your email address.',
       emailInvalid: 'Please enter a valid email address (for example, name@domain.com).',
+      emailTooLong: 'Email address must be under 254 characters.',
+      notConfigured:
+        'Waitlist sign-ups are not configured yet. Please add the VITE_FIREBASE_* variables to your .env file.',
       submitError: 'Unable to submit right now. Please try again in a moment.',
     },
   },
