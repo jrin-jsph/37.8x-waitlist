@@ -58,6 +58,7 @@ export default function AdminPage() {
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState('');
   const [accessDenied, setAccessDenied] = useState(false);
+  const [deniedIdentity, setDeniedIdentity] = useState(null);
   const [user, setUser] = useState(null);
   const [isAdmin, setIsAdmin] = useState(false);
 
@@ -124,7 +125,12 @@ export default function AdminPage() {
       try {
         const adminSnap = await getDoc(doc(db, 'admins', currentUser.uid));
         if (!adminSnap.exists()) {
+          const deniedInfo = {
+            email: currentUser.email || '',
+            uid: currentUser.uid,
+          };
           await signOut(auth);
+          setDeniedIdentity(deniedInfo);
           setAccessDenied(true);
           setUser(null);
           setIsAdmin(false);
@@ -132,6 +138,7 @@ export default function AdminPage() {
           return;
         }
 
+        setDeniedIdentity(null);
         setAccessDenied(false);
         setUser(currentUser);
         setIsAdmin(true);
@@ -144,7 +151,17 @@ export default function AdminPage() {
         } catch {
           // Ignore sign-out failure during recovery
         }
-        setAccessDenied(true);
+        setDeniedIdentity(null);
+        setAccessDenied(false);
+        if (error?.code === 'permission-denied') {
+          setAuthError(
+            `Firestore denied reading admins/${currentUser.uid}. Publish firestore.rules in Firebase Console → Firestore Database → Rules.`
+          );
+        } else {
+          setAuthError(
+            `Could not verify admin access (${error?.code || 'unknown error'}). Confirm Cloud Firestore is created in project xwaitlist-6b6a7.`
+          );
+        }
         setUser(null);
         setIsAdmin(false);
         setAuthLoading(false);
@@ -159,6 +176,7 @@ export default function AdminPage() {
     setAuthBusy(true);
     setAuthError('');
     setAccessDenied(false);
+    setDeniedIdentity(null);
 
     try {
       const provider = new GoogleAuthProvider();
@@ -197,6 +215,7 @@ export default function AdminPage() {
     if (!auth) return;
     setAuthError('');
     setAccessDenied(false);
+    setDeniedIdentity(null);
     try {
       await signOut(auth);
     } catch (error) {
@@ -358,9 +377,22 @@ export default function AdminPage() {
               </p>
 
               {accessDenied && (
-                <p className="admin-alert admin-alert--error" role="alert">
-                  You don&apos;t have access.
-                </p>
+                <div className="admin-alert admin-alert--error" role="alert">
+                  <p style={{ margin: 0 }}>You don&apos;t have access.</p>
+                  {deniedIdentity && (
+                    <p
+                      style={{
+                        margin: '6px 0 0',
+                        fontSize: '12px',
+                        fontFamily: 'var(--font-mono)',
+                        wordBreak: 'break-all',
+                      }}
+                    >
+                      Checked <code>admins/{deniedIdentity.uid}</code> for{' '}
+                      {deniedIdentity.email} — document does not exist.
+                    </p>
+                  )}
+                </div>
               )}
 
               {authError && (
