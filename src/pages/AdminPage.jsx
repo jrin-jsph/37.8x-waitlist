@@ -425,20 +425,13 @@ export default function AdminPage() {
                   </p>
                 )}
 
-                <div className="admin-card__actions admin-card__actions--split">
+                <div className="admin-card__actions">
                   <button
                     type="submit"
                     disabled={authBusy}
                     className="admin-btn admin-btn--primary"
                   >
                     {authBusy ? 'Checking…' : 'Unlock admin'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleResetFirebaseKeys}
-                    className="admin-btn admin-btn--ghost"
-                  >
-                    Reset Firebase keys
                   </button>
                 </div>
               </form>
