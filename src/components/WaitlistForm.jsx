@@ -1,7 +1,7 @@
 import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { useId, useState } from 'react';
 import { SITE_COPY } from '../content';
-import { db, isFirebaseConfigured, missingFirebaseEnvVars } from '../lib/firebase';
+import { db, isFirebaseConfigured } from '../lib/firebase';
 import ActionPill from './ActionPill';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -42,10 +42,7 @@ export default function WaitlistForm() {
     }
 
     if (!isFirebaseConfigured || !db) {
-      console.error(
-        '[37.8x waitlist] Missing Firebase environment variables:',
-        missingFirebaseEnvVars.join(', ')
-      );
+      console.error('[37.8x waitlist] Firebase is not configured.');
       setSubmitError(SITE_COPY.waitlist.validation.notConfigured);
       return;
     }

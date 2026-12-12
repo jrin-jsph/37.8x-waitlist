@@ -1,31 +1,22 @@
 import {
-  GoogleAuthProvider,
-  onAuthStateChanged,
-  signInWithPopup,
-  signOut,
-} from 'firebase/auth';
-import {
   collection,
-  doc,
   getCountFromServer,
-  getDoc,
   getDocs,
   limit,
   orderBy,
   query,
   startAfter,
 } from 'firebase/firestore';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import logoLight from '../assets/37-8x-logo.png';
-import {
-  auth,
-  db,
-  isFirebaseConfigured,
-  missingFirebaseEnvVars,
-} from '../lib/firebase';
+import { db, resetFirebaseConfig } from '../lib/firebase';
+
+// Firestore rules: to be provided by the user.
 
 const PAGE_SIZE = 50;
+const ADMIN_HASH_STORAGE_KEY = '37.8x_admin_password_hash';
+const ADMIN_SESSION_KEY = '37.8x_admin_session';
 
 const DATE_FORMATTER = new Intl.DateTimeFormat('en-US', {
   year: 'numeric',
@@ -34,6 +25,30 @@ const DATE_FORMATTER = new Intl.DateTimeFormat('en-US', {
   hour: 'numeric',
   minute: '2-digit',
 });
+
+async function sha256Hex(value) {
+  const bytes = new TextEncoder().encode(value);
+  const digest = await window.crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function getSavedPasswordHash() {
+  try {
+    return window.localStorage.getItem(ADMIN_HASH_STORAGE_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+function isSessionActive() {
+  try {
+    return window.sessionStorage.getItem(ADMIN_SESSION_KEY) === 'active';
+  } catch {
+    return false;
+  }
+}
 
 function formatTimestamp(ts) {
   if (!ts) return 'Pending…';
@@ -54,14 +69,34 @@ function escapeCsvCell(value) {
 }
 
 export default function AdminPage() {
-  const [authLoading, setAuthLoading] = useState(isFirebaseConfigured);
-  const [authBusy, setAuthBusy] = useState(false);
-  const [authError, setAuthError] = useState('');
-  const [accessDenied, setAccessDenied] = useState(false);
-  const [deniedIdentity, setDeniedIdentity] = useState(null);
-  const [user, setUser] = useState(null);
-  const [isAdmin, setIsAdmin] = useState(false);
+  const createPwId = useId();
+  const confirmPwId = useId();
+  const loginPwId = useId();
+  const currentPwId = useId();
+  const newPwId = useId();
+  const confirmNewPwId = useId();
 
+  const [savedHash, setSavedHash] = useState(() => getSavedPasswordHash());
+  const [isUnlocked, setIsUnlocked] = useState(
+    () => Boolean(getSavedPasswordHash()) && isSessionActive()
+  );
+
+  // Create / Login password form state
+  const [passwordInput, setPasswordInput] = useState('');
+  const [confirmInput, setConfirmInput] = useState('');
+  const [authError, setAuthError] = useState('');
+  const [authBusy, setAuthBusy] = useState(false);
+
+  // Change password state
+  const [showChangePassword, setShowChangePassword] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
+  const [changePwError, setChangePwError] = useState('');
+  const [changePwSuccess, setChangePwSuccess] = useState('');
+  const [changePwBusy, setChangePwBusy] = useState(false);
+
+  // Waitlist data state
   const [rows, setRows] = useState([]);
   const [totalCount, setTotalCount] = useState(null);
   const [lastDoc, setLastDoc] = useState(null);
@@ -95,131 +130,133 @@ export default function AdminPage() {
       setHasMore(snapshot.docs.length === PAGE_SIZE);
     } catch (error) {
       console.error('[37.8x admin] Failed to load waitlist:', error);
-      setListError('Could not load waitlist entries. Check Firestore rules and your network connection.');
+      setListError(
+        'Could not load waitlist entries. Check your Firestore rules and network connection.'
+      );
     } finally {
       setListLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    if (!isFirebaseConfigured || !auth || !db) {
-      setAuthLoading(false);
+    if (isUnlocked) {
+      loadInitialWaitlist();
+    }
+  }, [isUnlocked, loadInitialWaitlist]);
+
+  async function handleCreatePassword(event) {
+    event.preventDefault();
+    setAuthError('');
+
+    if (passwordInput.length < 6) {
+      setAuthError('Password must be at least 6 characters.');
+      return;
+    }
+    if (passwordInput !== confirmInput) {
+      setAuthError('Passwords do not match.');
       return;
     }
 
-    const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
-      if (!currentUser) {
-        setUser(null);
-        setIsAdmin(false);
-        setRows([]);
-        setTotalCount(null);
-        setLastDoc(null);
-        setHasMore(false);
-        setAuthLoading(false);
-        return;
-      }
-
-      setAuthLoading(true);
-      setAuthError('');
-
-      try {
-        const adminSnap = await getDoc(doc(db, 'admins', currentUser.uid));
-        if (!adminSnap.exists()) {
-          const deniedInfo = {
-            email: currentUser.email || '',
-            uid: currentUser.uid,
-          };
-          await signOut(auth);
-          setDeniedIdentity(deniedInfo);
-          setAccessDenied(true);
-          setUser(null);
-          setIsAdmin(false);
-          setAuthLoading(false);
-          return;
-        }
-
-        setDeniedIdentity(null);
-        setAccessDenied(false);
-        setUser(currentUser);
-        setIsAdmin(true);
-        setAuthLoading(false);
-        await loadInitialWaitlist();
-      } catch (error) {
-        console.error('[37.8x admin] Admin verification failed:', error);
-        try {
-          await signOut(auth);
-        } catch {
-          // Ignore sign-out failure during recovery
-        }
-        setDeniedIdentity(null);
-        setAccessDenied(false);
-        if (error?.code === 'permission-denied') {
-          setAuthError(
-            `Firestore denied reading admins/${currentUser.uid}. Publish firestore.rules in Firebase Console → Firestore Database → Rules.`
-          );
-        } else {
-          setAuthError(
-            `Could not verify admin access (${error?.code || 'unknown error'}). Confirm Cloud Firestore is created in project xwaitlist-6b6a7.`
-          );
-        }
-        setUser(null);
-        setIsAdmin(false);
-        setAuthLoading(false);
-      }
-    });
-
-    return () => unsubscribe();
-  }, [loadInitialWaitlist]);
-
-  async function handleGoogleSignIn() {
-    if (!auth) return;
     setAuthBusy(true);
-    setAuthError('');
-    setAccessDenied(false);
-    setDeniedIdentity(null);
-
     try {
-      const provider = new GoogleAuthProvider();
-      provider.setCustomParameters({ prompt: 'select_account' });
-      await signInWithPopup(auth, provider);
+      const hash = await sha256Hex(passwordInput);
+      window.localStorage.setItem(ADMIN_HASH_STORAGE_KEY, hash);
+      window.sessionStorage.setItem(ADMIN_SESSION_KEY, 'active');
+      setSavedHash(hash);
+      setIsUnlocked(true);
+      setPasswordInput('');
+      setConfirmInput('');
     } catch (error) {
-      console.error('[37.8x admin] Google sign-in failed:', error);
-      if (error?.code === 'auth/popup-closed-by-user' || error?.code === 'auth/cancelled-popup-request') {
-        return;
-      }
-
-      if (
-        error?.code === 'auth/operation-not-allowed' ||
-        error?.code === 'auth/configuration-not-found'
-      ) {
-        setAuthError(
-          'Google sign-in is not enabled yet. In Firebase Console → Authentication → Sign-in method, enable Google and save.'
-        );
-      } else if (error?.code === 'auth/unauthorized-domain') {
-        setAuthError(
-          `Domain "${window.location.hostname}" is not authorized. Add it in Firebase Console → Authentication → Settings → Authorized domains.`
-        );
-      } else if (error?.code === 'auth/popup-blocked') {
-        setAuthError('Sign-in popup was blocked by your browser. Please allow popups and try again.');
-      } else {
-        setAuthError(
-          `Google sign-in failed (${error?.code || 'unknown error'}). Check the browser console for details.`
-        );
-      }
+      console.error('[37.8x admin] Failed to hash password:', error);
+      setAuthError('Unable to create password in this browser.');
     } finally {
       setAuthBusy(false);
     }
   }
 
-  async function handleSignOut() {
-    if (!auth) return;
+  async function handlePasswordLogin(event) {
+    event.preventDefault();
     setAuthError('');
-    setAccessDenied(false);
-    setDeniedIdentity(null);
+
+    if (!passwordInput) {
+      setAuthError('Please enter your admin password.');
+      return;
+    }
+
+    setAuthBusy(true);
     try {
-      await signOut(auth);
+      const hash = await sha256Hex(passwordInput);
+      if (hash !== savedHash) {
+        setAuthError('Incorrect password.');
+        return;
+      }
+
+      window.sessionStorage.setItem(ADMIN_SESSION_KEY, 'active');
+      setIsUnlocked(true);
+      setPasswordInput('');
     } catch (error) {
-      console.error('[37.8x admin] Sign-out failed:', error);
+      console.error('[37.8x admin] Password verification failed:', error);
+      setAuthError('Unable to verify password.');
+    } finally {
+      setAuthBusy(false);
+    }
+  }
+
+  function handleLogOut() {
+    window.sessionStorage.removeItem(ADMIN_SESSION_KEY);
+    setIsUnlocked(false);
+    setRows([]);
+    setTotalCount(null);
+    setLastDoc(null);
+    setHasMore(false);
+    setShowChangePassword(false);
+    setAuthError('');
+  }
+
+  function handleResetFirebaseKeys() {
+    window.sessionStorage.removeItem(ADMIN_SESSION_KEY);
+    resetFirebaseConfig();
+    window.location.reload();
+  }
+
+  async function handleChangePassword(event) {
+    event.preventDefault();
+    setChangePwError('');
+    setChangePwSuccess('');
+
+    if (!currentPassword) {
+      setChangePwError('Enter your current password.');
+      return;
+    }
+    if (newPassword.length < 6) {
+      setChangePwError('New password must be at least 6 characters.');
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      setChangePwError('New passwords do not match.');
+      return;
+    }
+
+    setChangePwBusy(true);
+    try {
+      const currentHash = await sha256Hex(currentPassword);
+      if (currentHash !== savedHash) {
+        setChangePwError('Current password is incorrect.');
+        return;
+      }
+
+      const nextHash = await sha256Hex(newPassword);
+      window.localStorage.setItem(ADMIN_HASH_STORAGE_KEY, nextHash);
+      setSavedHash(nextHash);
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmNewPassword('');
+      setChangePwSuccess('Admin password updated.');
+    } catch (error) {
+      console.error('[37.8x admin] Change password failed:', error);
+      setChangePwError('Unable to update password.');
+    } finally {
+      setChangePwBusy(false);
     }
   }
 
@@ -325,15 +362,32 @@ export default function AdminPage() {
 
             <div className="admin-nav__right">
               <span className="admin-nav__badge">Admin</span>
-              {isAdmin && user && (
+              {isUnlocked && (
                 <>
-                  <span className="admin-nav__user">{user.email}</span>
                   <button
                     type="button"
-                    onClick={handleSignOut}
+                    onClick={() => {
+                      setShowChangePassword((prev) => !prev);
+                      setChangePwError('');
+                      setChangePwSuccess('');
+                    }}
                     className="admin-btn admin-btn--ghost"
                   >
-                    Sign out
+                    Change password
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleResetFirebaseKeys}
+                    className="admin-btn admin-btn--ghost"
+                  >
+                    Reset Firebase keys
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleLogOut}
+                    className="admin-btn admin-btn--ghost"
+                  >
+                    Log out
                   </button>
                 </>
               )}
@@ -344,73 +398,114 @@ export default function AdminPage() {
 
       <main className="admin-main">
         <div className="admin-container">
-          {!isFirebaseConfigured ? (
-            <section className="admin-card" aria-labelledby="admin-config-heading">
-              <span className="section-label">— setup required</span>
-              <h1 id="admin-config-heading" className="admin-card__title">
-                Firebase is not configured
+          {!savedHash ? (
+            <section className="admin-card" aria-labelledby="admin-create-heading">
+              <span className="section-label">— first-time setup</span>
+              <h1 id="admin-create-heading" className="admin-card__title">
+                Create admin password
               </h1>
               <p className="admin-card__body">
-                Copy <code>.env.example</code> to <code>.env</code> and set all required
-                environment variables:
-              </p>
-              <ul className="admin-missing-list">
-                {missingFirebaseEnvVars.map((key) => (
-                  <li key={key}>
-                    <code>{key}</code>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          ) : authLoading ? (
-            <section className="admin-card" aria-live="polite">
-              <p className="admin-card__body">Checking admin access…</p>
-            </section>
-          ) : !isAdmin ? (
-            <section className="admin-card" aria-labelledby="admin-signin-heading">
-              <span className="section-label">— waitlist admin</span>
-              <h1 id="admin-signin-heading" className="admin-card__title">
-                Sign in to view sign-ups
-              </h1>
-              <p className="admin-card__body">
-                Access is restricted to authorized Firebase admin accounts.
+                Set a password to protect the waitlist admin panel. Only its SHA-256
+                hash is stored locally in your browser.
               </p>
 
-              {accessDenied && (
-                <div className="admin-alert admin-alert--error" role="alert">
-                  <p style={{ margin: 0 }}>You don&apos;t have access.</p>
-                  {deniedIdentity && (
-                    <p
-                      style={{
-                        margin: '6px 0 0',
-                        fontSize: '12px',
-                        fontFamily: 'var(--font-mono)',
-                        wordBreak: 'break-all',
-                      }}
-                    >
-                      Checked <code>admins/{deniedIdentity.uid}</code> for{' '}
-                      {deniedIdentity.email} — document does not exist.
-                    </p>
-                  )}
+              <form className="admin-form" onSubmit={handleCreatePassword} noValidate>
+                <div className="admin-field">
+                  <label htmlFor={createPwId} className="admin-field__label">
+                    Password
+                  </label>
+                  <input
+                    id={createPwId}
+                    type="password"
+                    autoComplete="new-password"
+                    value={passwordInput}
+                    onChange={(e) => setPasswordInput(e.target.value)}
+                    placeholder="At least 6 characters"
+                    className="admin-search-input"
+                  />
                 </div>
-              )}
 
-              {authError && (
-                <p className="admin-alert admin-alert--error" role="alert">
-                  {authError}
-                </p>
-              )}
+                <div className="admin-field">
+                  <label htmlFor={confirmPwId} className="admin-field__label">
+                    Confirm password
+                  </label>
+                  <input
+                    id={confirmPwId}
+                    type="password"
+                    autoComplete="new-password"
+                    value={confirmInput}
+                    onChange={(e) => setConfirmInput(e.target.value)}
+                    placeholder="Re-enter password"
+                    className="admin-search-input"
+                  />
+                </div>
 
-              <div className="admin-card__actions">
-                <button
-                  type="button"
-                  onClick={handleGoogleSignIn}
-                  disabled={authBusy}
-                  className="admin-btn admin-btn--primary"
-                >
-                  {authBusy ? 'Signing in…' : 'Sign in with Google'}
-                </button>
-              </div>
+                {authError && (
+                  <p className="admin-alert admin-alert--error" role="alert">
+                    {authError}
+                  </p>
+                )}
+
+                <div className="admin-card__actions">
+                  <button
+                    type="submit"
+                    disabled={authBusy}
+                    className="admin-btn admin-btn--primary"
+                  >
+                    {authBusy ? 'Saving…' : 'Create password'}
+                  </button>
+                </div>
+              </form>
+            </section>
+          ) : !isUnlocked ? (
+            <section className="admin-card" aria-labelledby="admin-login-heading">
+              <span className="section-label">— waitlist admin</span>
+              <h1 id="admin-login-heading" className="admin-card__title">
+                Enter admin password
+              </h1>
+              <p className="admin-card__body">
+                Enter your password to view waitlist sign-ups.
+              </p>
+
+              <form className="admin-form" onSubmit={handlePasswordLogin} noValidate>
+                <div className="admin-field">
+                  <label htmlFor={loginPwId} className="admin-field__label">
+                    Password
+                  </label>
+                  <input
+                    id={loginPwId}
+                    type="password"
+                    autoComplete="current-password"
+                    value={passwordInput}
+                    onChange={(e) => setPasswordInput(e.target.value)}
+                    placeholder="Enter admin password"
+                    className="admin-search-input"
+                  />
+                </div>
+
+                {authError && (
+                  <p className="admin-alert admin-alert--error" role="alert">
+                    {authError}
+                  </p>
+                )}
+
+                <div className="admin-card__actions admin-card__actions--split">
+                  <button
+                    type="submit"
+                    disabled={authBusy}
+                    className="admin-btn admin-btn--primary"
+                  >
+                    {authBusy ? 'Checking…' : 'Unlock admin'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleResetFirebaseKeys}
+                    className="admin-btn admin-btn--ghost"
+                  >
+                    Reset Firebase keys
+                  </button>
+                </div>
+              </form>
             </section>
           ) : (
             <section className="admin-dashboard" aria-labelledby="admin-dashboard-heading">
@@ -429,6 +524,87 @@ export default function AdminPage() {
                   </strong>
                 </div>
               </div>
+
+              {showChangePassword && (
+                <div className="admin-subcard">
+                  <div className="admin-subcard__header">
+                    <h2 className="admin-subcard__title">Change admin password</h2>
+                    <button
+                      type="button"
+                      onClick={() => setShowChangePassword(false)}
+                      className="admin-btn admin-btn--ghost"
+                    >
+                      Close
+                    </button>
+                  </div>
+
+                  <form
+                    className="admin-change-pw-grid"
+                    onSubmit={handleChangePassword}
+                    noValidate
+                  >
+                    <div className="admin-field">
+                      <label htmlFor={currentPwId} className="admin-field__label">
+                        Current password
+                      </label>
+                      <input
+                        id={currentPwId}
+                        type="password"
+                        autoComplete="current-password"
+                        value={currentPassword}
+                        onChange={(e) => setCurrentPassword(e.target.value)}
+                        className="admin-search-input"
+                      />
+                    </div>
+                    <div className="admin-field">
+                      <label htmlFor={newPwId} className="admin-field__label">
+                        New password
+                      </label>
+                      <input
+                        id={newPwId}
+                        type="password"
+                        autoComplete="new-password"
+                        value={newPassword}
+                        onChange={(e) => setNewPassword(e.target.value)}
+                        className="admin-search-input"
+                      />
+                    </div>
+                    <div className="admin-field">
+                      <label htmlFor={confirmNewPwId} className="admin-field__label">
+                        Confirm new password
+                      </label>
+                      <input
+                        id={confirmNewPwId}
+                        type="password"
+                        autoComplete="new-password"
+                        value={confirmNewPassword}
+                        onChange={(e) => setConfirmNewPassword(e.target.value)}
+                        className="admin-search-input"
+                      />
+                    </div>
+                    <div className="admin-change-pw-submit">
+                      <button
+                        type="submit"
+                        disabled={changePwBusy}
+                        className="admin-btn admin-btn--primary"
+                      >
+                        {changePwBusy ? 'Updating…' : 'Update password'}
+                      </button>
+                    </div>
+                  </form>
+
+                  {changePwError && (
+                    <p className="admin-alert admin-alert--error" role="alert">
+                      {changePwError}
+                    </p>
+                  )}
+                  {changePwSuccess && (
+                    <p className="admin-alert admin-alert--success" role="status">
+                      {changePwSuccess}
+                    </p>
+                  )}
+                </div>
+              )}
 
               <div className="admin-toolbar">
                 <div className="admin-search-wrap">
