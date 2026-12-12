@@ -34,7 +34,7 @@ export const SITE_COPY = {
     },
   ],
   waitlist: {
-    heading: 'Join the watchlist',
+    heading: 'Join the waitlist',
     emailLabel: 'Email',
     emailPlaceholder: 'you@example.com',
     submitLabel: 'Join',
@@ -53,6 +53,9 @@ export const SITE_COPY = {
     taglineLead: 'Small steps, repeated daily — ',
     taglineHighlight: 'let the math do the rest',
     taglineTail: '.',
+    founderLabel: 'Built by',
+    founderName: 'Jerrin Joseph',
+    founderLinkedIn: 'https://www.linkedin.com/in/jrin-jsph',
     copyright: '© 2026 37.8x',
     disclaimer:
       '37.8x is not affiliated with James Clear or the Atomic Habits book.',

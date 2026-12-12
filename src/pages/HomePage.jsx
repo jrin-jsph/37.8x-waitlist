@@ -89,6 +89,44 @@ export default function HomePage() {
                 {SITE_COPY.footer.taglineTail}
               </p>
             </div>
+
+            <div className="footer-founder">
+              <span className="footer-founder__label">
+                {SITE_COPY.footer.founderLabel}
+              </span>
+              <a
+                href={SITE_COPY.footer.founderLinkedIn}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="footer-founder__link"
+                aria-label={`${SITE_COPY.footer.founderName} on LinkedIn`}
+              >
+                <span className="footer-founder__name-wrap">
+                  <span className="footer-founder__name">
+                    {SITE_COPY.footer.founderName}
+                  </span>
+                </span>
+                <span className="footer-founder__icon-badge" aria-hidden="true">
+                  <svg
+                    className="footer-founder__icon"
+                    viewBox="0 0 24 24"
+                    width="15"
+                    height="15"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.9"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <rect x="2" y="2" width="20" height="20" rx="5" />
+                    <path d="M8 11v5" />
+                    <path d="M8 8v.01" />
+                    <path d="M12 16v-5" />
+                    <path d="M16 16v-3a2 2 0 0 0-4 0" />
+                  </svg>
+                </span>
+              </a>
+            </div>
           </div>
 
           <div className="footer-bottom">
