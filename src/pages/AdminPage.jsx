@@ -1,5 +1,7 @@
 import {
   collection,
+  deleteDoc,
+  doc,
   getCountFromServer,
   getDocs,
   limit,
@@ -106,6 +108,8 @@ export default function AdminPage() {
   const [listError, setListError] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [copiedId, setCopiedId] = useState('');
+  const [confirmDeleteId, setConfirmDeleteId] = useState('');
+  const [deletingId, setDeletingId] = useState('');
 
   const loadInitialWaitlist = useCallback(async () => {
     if (!db) return;
@@ -130,9 +134,9 @@ export default function AdminPage() {
       setHasMore(snapshot.docs.length === PAGE_SIZE);
     } catch (error) {
       console.error('[37.8x admin] Failed to load waitlist:', error);
-      setListError(
-        'Could not load waitlist entries. Check your Firestore rules and network connection.'
-      );
+      const code = error?.code ? ` (${error.code})` : '';
+      const detail = error?.message ? ` — ${error.message}` : '';
+      setListError(`Could not load waitlist entries${code}${detail}`);
     } finally {
       setListLoading(false);
     }
@@ -307,15 +311,33 @@ export default function AdminPage() {
     }
   }
 
+  async function handleDeleteEntry(row) {
+    if (!db || deletingId) return;
+    setDeletingId(row.id);
+    setListError('');
+    try {
+      await deleteDoc(doc(db, 'waitlist', row.id));
+      setRows((prev) => prev.filter((item) => item.id !== row.id));
+      setTotalCount((prev) => (typeof prev === 'number' ? Math.max(0, prev - 1) : prev));
+      setConfirmDeleteId('');
+    } catch (error) {
+      console.error('[37.8x admin] Delete failed:', error);
+      const code = error?.code ? ` (${error.code})` : '';
+      setListError(
+        `Could not delete entry${code} — verify "allow delete: if true;" is set in your Firestore rules.`
+      );
+    } finally {
+      setDeletingId('');
+    }
+  }
+
   function handleExportCsv() {
-    const header = ['Email', 'Name', 'Habit', 'Joined'];
+    const header = ['Email', 'Joined'];
     const csvLines = [
       header.join(','),
       ...rows.map((row) =>
         [
           escapeCsvCell(row.email || row.id),
-          escapeCsvCell(row.name || ''),
-          escapeCsvCell(row.habit || ''),
           escapeCsvCell(formatTimestamp(row.createdAt)),
         ].join(',')
       ),
@@ -338,11 +360,9 @@ export default function AdminPage() {
   const filteredRows = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return rows;
-    return rows.filter((row) => {
-      const emailMatch = (row.email || row.id || '').toLowerCase().includes(q);
-      const nameMatch = (row.name || '').toLowerCase().includes(q);
-      return emailMatch || nameMatch;
-    });
+    return rows.filter((row) =>
+      (row.email || row.id || '').toLowerCase().includes(q)
+    );
   }, [rows, searchQuery]);
 
   return (
@@ -609,14 +629,14 @@ export default function AdminPage() {
               <div className="admin-toolbar">
                 <div className="admin-search-wrap">
                   <label htmlFor="admin-search" className="sr-only">
-                    Search by email or name
+                    Search by email
                   </label>
                   <input
                     id="admin-search"
                     type="search"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Filter loaded entries by email or name…"
+                    placeholder="Filter loaded entries by email…"
                     className="admin-search-input"
                   />
                 </div>
@@ -653,7 +673,7 @@ export default function AdminPage() {
                 <div className="admin-state-panel" role="status" aria-live="polite">
                   Loading waitlist entries…
                 </div>
-              ) : filteredRows.length === 0 ? (
+              ) : listError ? null : filteredRows.length === 0 ? (
                 <div className="admin-state-panel">
                   {rows.length === 0
                     ? 'No one has joined the waitlist yet.'
@@ -665,8 +685,6 @@ export default function AdminPage() {
                     <thead>
                       <tr>
                         <th scope="col">Email</th>
-                        <th scope="col">Name</th>
-                        <th scope="col">Habit</th>
                         <th scope="col">Joined</th>
                         <th scope="col" className="admin-table__actions-col">
                           Actions
@@ -677,24 +695,55 @@ export default function AdminPage() {
                       {filteredRows.map((row) => {
                         const displayEmail = row.email || row.id;
                         const isCopied = copiedId === row.id;
+                        const isConfirming = confirmDeleteId === row.id;
+                        const isDeleting = deletingId === row.id;
                         return (
                           <tr key={row.id}>
                             <td className="admin-cell-email">{displayEmail}</td>
-                            <td>{row.name || '—'}</td>
-                            <td className="admin-cell-habit">{row.habit || '—'}</td>
                             <td className="admin-cell-date">
                               {formatTimestamp(row.createdAt)}
                             </td>
                             <td className="admin-table__actions-col">
-                              <button
-                                type="button"
-                                onClick={() => handleCopyEmail(row)}
-                                className={`admin-copy-btn ${
-                                  isCopied ? 'admin-copy-btn--copied' : ''
-                                }`}
-                              >
-                                {isCopied ? 'Copied' : 'Copy email'}
-                              </button>
+                              <div className="admin-actions-group">
+                                <button
+                                  type="button"
+                                  onClick={() => handleCopyEmail(row)}
+                                  className={`admin-copy-btn ${
+                                    isCopied ? 'admin-copy-btn--copied' : ''
+                                  }`}
+                                >
+                                  {isCopied ? 'Copied' : 'Copy email'}
+                                </button>
+                                {isConfirming ? (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteEntry(row)}
+                                      disabled={isDeleting}
+                                      className="admin-delete-btn admin-delete-btn--confirm"
+                                    >
+                                      {isDeleting ? 'Deleting…' : 'Confirm'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteId('')}
+                                      disabled={isDeleting}
+                                      className="admin-copy-btn"
+                                    >
+                                      Cancel
+                                    </button>
+                                  </>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteId(row.id)}
+                                    disabled={Boolean(deletingId)}
+                                    className="admin-delete-btn"
+                                  >
+                                    Delete
+                                  </button>
+                                )}
+                              </div>
                             </td>
                           </tr>
                         );

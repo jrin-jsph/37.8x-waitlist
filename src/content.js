@@ -35,8 +35,6 @@ export const SITE_COPY = {
   ],
   waitlist: {
     heading: 'Join the watchlist',
-    subtext:
-      'Limited access opens to new members on a monthly basis. Reserve your spot above.',
     emailLabel: 'Email',
     emailPlaceholder: 'you@example.com',
     submitLabel: 'Join',

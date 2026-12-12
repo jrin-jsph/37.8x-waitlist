@@ -64,9 +64,6 @@ export default function HomePage() {
                 {SITE_COPY.waitlist.heading}
               </h2>
               <WaitlistForm />
-              <p className="waitlist-center__subtext">
-                {SITE_COPY.waitlist.subtext}
-              </p>
             </div>
           </div>
         </section>

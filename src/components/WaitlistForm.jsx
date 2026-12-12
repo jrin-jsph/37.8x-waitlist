@@ -78,11 +78,29 @@ export default function WaitlistForm() {
   if (isSuccess) {
     return (
       <div className="waitlist-success" role="status" aria-live="polite">
-        <span className="section-label">— confirmed</span>
+        <div className="waitlist-success__badge" aria-hidden="true">
+          <span className="waitlist-success__ring" />
+          <svg
+            className="waitlist-success__check"
+            viewBox="0 0 24 24"
+            width="22"
+            height="22"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <path className="waitlist-success__check-path" d="M5 13l4 4L19 7" />
+          </svg>
+        </div>
         <p className="waitlist-success__message">
-          {SITE_COPY.waitlist.successMessage}
+          <span className="waitlist-success__accent">
+            {SITE_COPY.waitlist.successMessage}
+          </span>
           <span className="caret-blink" aria-hidden="true" />
         </p>
+        <span className="waitlist-success__bar" aria-hidden="true" />
       </div>
     );
   }
