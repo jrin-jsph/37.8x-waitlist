@@ -17,6 +17,8 @@ import { db, resetFirebaseConfig } from '../lib/firebase';
 // Firestore rules: to be provided by the user.
 
 const PAGE_SIZE = 50;
+// Password stored directly in this file for now (edit here or via "Change password" in Admin).
+const ADMIN_PASSWORD = '378x-admin';
 const ADMIN_HASH_STORAGE_KEY = '37.8x_admin_password_hash';
 const ADMIN_SESSION_KEY = '37.8x_admin_session';
 
@@ -46,7 +48,7 @@ function getSavedPasswordHash() {
 
 function isSessionActive() {
   try {
-    return window.sessionStorage.getItem(ADMIN_SESSION_KEY) === 'active';
+    return window.localStorage.getItem(ADMIN_SESSION_KEY) === 'active';
   } catch {
     return false;
   }
@@ -71,21 +73,16 @@ function escapeCsvCell(value) {
 }
 
 export default function AdminPage() {
-  const createPwId = useId();
-  const confirmPwId = useId();
   const loginPwId = useId();
   const currentPwId = useId();
   const newPwId = useId();
   const confirmNewPwId = useId();
 
   const [savedHash, setSavedHash] = useState(() => getSavedPasswordHash());
-  const [isUnlocked, setIsUnlocked] = useState(
-    () => Boolean(getSavedPasswordHash()) && isSessionActive()
-  );
+  const [isUnlocked, setIsUnlocked] = useState(() => isSessionActive());
 
-  // Create / Login password form state
+  // Login password form state
   const [passwordInput, setPasswordInput] = useState('');
-  const [confirmInput, setConfirmInput] = useState('');
   const [authError, setAuthError] = useState('');
   const [authBusy, setAuthBusy] = useState(false);
 
@@ -148,34 +145,12 @@ export default function AdminPage() {
     }
   }, [isUnlocked, loadInitialWaitlist]);
 
-  async function handleCreatePassword(event) {
-    event.preventDefault();
-    setAuthError('');
-
-    if (passwordInput.length < 6) {
-      setAuthError('Password must be at least 6 characters.');
-      return;
+  async function matchesActivePassword(candidate) {
+    if (savedHash) {
+      const candidateHash = await sha256Hex(candidate);
+      return candidateHash === savedHash;
     }
-    if (passwordInput !== confirmInput) {
-      setAuthError('Passwords do not match.');
-      return;
-    }
-
-    setAuthBusy(true);
-    try {
-      const hash = await sha256Hex(passwordInput);
-      window.localStorage.setItem(ADMIN_HASH_STORAGE_KEY, hash);
-      window.sessionStorage.setItem(ADMIN_SESSION_KEY, 'active');
-      setSavedHash(hash);
-      setIsUnlocked(true);
-      setPasswordInput('');
-      setConfirmInput('');
-    } catch (error) {
-      console.error('[37.8x admin] Failed to hash password:', error);
-      setAuthError('Unable to create password in this browser.');
-    } finally {
-      setAuthBusy(false);
-    }
+    return candidate === ADMIN_PASSWORD;
   }
 
   async function handlePasswordLogin(event) {
@@ -189,13 +164,13 @@ export default function AdminPage() {
 
     setAuthBusy(true);
     try {
-      const hash = await sha256Hex(passwordInput);
-      if (hash !== savedHash) {
+      const valid = await matchesActivePassword(passwordInput);
+      if (!valid) {
         setAuthError('Incorrect password.');
         return;
       }
 
-      window.sessionStorage.setItem(ADMIN_SESSION_KEY, 'active');
+      window.localStorage.setItem(ADMIN_SESSION_KEY, 'active');
       setIsUnlocked(true);
       setPasswordInput('');
     } catch (error) {
@@ -207,7 +182,7 @@ export default function AdminPage() {
   }
 
   function handleLogOut() {
-    window.sessionStorage.removeItem(ADMIN_SESSION_KEY);
+    window.localStorage.removeItem(ADMIN_SESSION_KEY);
     setIsUnlocked(false);
     setRows([]);
     setTotalCount(null);
@@ -218,7 +193,7 @@ export default function AdminPage() {
   }
 
   function handleResetFirebaseKeys() {
-    window.sessionStorage.removeItem(ADMIN_SESSION_KEY);
+    window.localStorage.removeItem(ADMIN_SESSION_KEY);
     resetFirebaseConfig();
     window.location.reload();
   }
@@ -243,8 +218,8 @@ export default function AdminPage() {
 
     setChangePwBusy(true);
     try {
-      const currentHash = await sha256Hex(currentPassword);
-      if (currentHash !== savedHash) {
+      const validCurrent = await matchesActivePassword(currentPassword);
+      if (!validCurrent) {
         setChangePwError('Current password is incorrect.');
         return;
       }
@@ -418,66 +393,7 @@ export default function AdminPage() {
 
       <main className="admin-main">
         <div className="admin-container">
-          {!savedHash ? (
-            <section className="admin-card" aria-labelledby="admin-create-heading">
-              <span className="section-label">— first-time setup</span>
-              <h1 id="admin-create-heading" className="admin-card__title">
-                Create admin password
-              </h1>
-              <p className="admin-card__body">
-                Set a password to protect the waitlist admin panel. Only its SHA-256
-                hash is stored locally in your browser.
-              </p>
-
-              <form className="admin-form" onSubmit={handleCreatePassword} noValidate>
-                <div className="admin-field">
-                  <label htmlFor={createPwId} className="admin-field__label">
-                    Password
-                  </label>
-                  <input
-                    id={createPwId}
-                    type="password"
-                    autoComplete="new-password"
-                    value={passwordInput}
-                    onChange={(e) => setPasswordInput(e.target.value)}
-                    placeholder="At least 6 characters"
-                    className="admin-search-input"
-                  />
-                </div>
-
-                <div className="admin-field">
-                  <label htmlFor={confirmPwId} className="admin-field__label">
-                    Confirm password
-                  </label>
-                  <input
-                    id={confirmPwId}
-                    type="password"
-                    autoComplete="new-password"
-                    value={confirmInput}
-                    onChange={(e) => setConfirmInput(e.target.value)}
-                    placeholder="Re-enter password"
-                    className="admin-search-input"
-                  />
-                </div>
-
-                {authError && (
-                  <p className="admin-alert admin-alert--error" role="alert">
-                    {authError}
-                  </p>
-                )}
-
-                <div className="admin-card__actions">
-                  <button
-                    type="submit"
-                    disabled={authBusy}
-                    className="admin-btn admin-btn--primary"
-                  >
-                    {authBusy ? 'Saving…' : 'Create password'}
-                  </button>
-                </div>
-              </form>
-            </section>
-          ) : !isUnlocked ? (
+          {!isUnlocked ? (
             <section className="admin-card" aria-labelledby="admin-login-heading">
               <span className="section-label">— waitlist admin</span>
               <h1 id="admin-login-heading" className="admin-card__title">

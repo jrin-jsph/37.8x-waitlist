@@ -4,6 +4,7 @@ import { getFirestore } from 'firebase/firestore';
 // Firestore rules: to be provided by the user.
 
 const FIREBASE_CONFIG_STORAGE_KEY = '37.8x_firebase_config';
+const FIREBASE_RESET_PENDING_KEY = '37.8x_firebase_reset_pending';
 
 export const REQUIRED_FIREBASE_KEYS = [
   'apiKey',
@@ -107,6 +108,20 @@ export function parseFirebaseConfigInput(rawInput) {
   return { config: normalized, error: '' };
 }
 
+export function getEnvFirebaseConfig() {
+  const envConfig = {
+    apiKey: (import.meta.env.VITE_FIREBASE_API_KEY || '').trim(),
+    authDomain: (import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || '').trim(),
+    projectId: (import.meta.env.VITE_FIREBASE_PROJECT_ID || '').trim(),
+    storageBucket: (import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || '').trim(),
+    messagingSenderId: (import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '').trim(),
+    appId: (import.meta.env.VITE_FIREBASE_APP_ID || '').trim(),
+  };
+
+  const hasAll = REQUIRED_FIREBASE_KEYS.every((key) => envConfig[key] !== '');
+  return hasAll ? envConfig : null;
+}
+
 export function getSavedFirebaseConfig() {
   if (typeof window === 'undefined') return null;
   try {
@@ -122,23 +137,35 @@ export function getSavedFirebaseConfig() {
   }
 }
 
+function isResetPending() {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(FIREBASE_RESET_PENDING_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
 export function saveFirebaseConfig(config) {
   window.localStorage.setItem(FIREBASE_CONFIG_STORAGE_KEY, JSON.stringify(config));
+  window.localStorage.removeItem(FIREBASE_RESET_PENDING_KEY);
 }
 
 export function resetFirebaseConfig() {
   window.localStorage.removeItem(FIREBASE_CONFIG_STORAGE_KEY);
+  window.localStorage.setItem(FIREBASE_RESET_PENDING_KEY, '1');
 }
 
-const savedConfig = getSavedFirebaseConfig();
+const resolvedConfig =
+  getSavedFirebaseConfig() || (isResetPending() ? null : getEnvFirebaseConfig());
 
 let app = null;
 let db = null;
 let initError = '';
 
-if (savedConfig) {
+if (resolvedConfig) {
   try {
-    app = getApps().length > 0 ? getApps()[0] : initializeApp(savedConfig);
+    app = getApps().length > 0 ? getApps()[0] : initializeApp(resolvedConfig);
     db = getFirestore(app);
   } catch (error) {
     console.error('[37.8x firebase] Initialization failed:', error);
